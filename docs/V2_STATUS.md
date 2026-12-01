@@ -86,11 +86,18 @@ Nothing else is open. The dollar cap, VIX source and P&L reporting were decided 
 | 11-24 | **No realized P&L reporting.** The daily loss limit HALT stays inert on purpose; two stops ends the day is the daily brake. | The operator doesn't want to type P&L. |
 | 11-24 | **Discord is for alerts only.** No `!yield` command and no GEX screenshots in Discord; inputs go through `/intraday` in Claude Code. | One input path, and it's the one that records state and offers replans. |
 | 11-24 | **Replans stay, via `/intraday`** (on a changed bias and the operator's yes). So the replan touch-count gap was fixed (§4). | Adjusting the plan after a data surprise is the point of mid-session screenshots. |
+| 12-01 | **The 10Y is guidance, not a gate.** `/premarket` no longer puts `yield_below` / `yield_above` on triggers; `decide()` scores each alert's 10Y as with / neutral / against / unknown and adjusts confidence. Gates remain available if the operator asks for one that day. | The manual 10Y expires after 20 min (Moomoo has no yields), so gated triggers kept going quiet; the operator wants the yield to inform the trade, not lock it. |
 | 11-24 | **Two stops: the count is rebuilt from the journal at startup, and the rebuild never creates the HALT.** Only the stop that reaches the limit does, so a HALT the operator deleted isn't re-created by a restart or a third stop. | The journal already has every `stop_hit`; no new state file. Deleting the HALT is the operator's override. |
 
 ---
 
 ## 4. Done
+
+**10Y as guidance (12-01)**
+- `.claude/commands/premarket.md`: no yield gates on triggers; mention yield dependence in `notes`.
+- `prompts/decide.md`: 10Y scoring bullet (with / neutral / against / unknown) and a `10Y: ...` tag at the end of the reasoning.
+- `agent._format_yield()`: missing yield reads "no fresh reading"; `main._decide_notes()` labels an expired reading STALE (rough hint) instead of "not used".
+- Tests: `test_decide_prompt_scores_the_yield_as_guidance`, `test_decide_notes_keep_a_stale_yield_as_a_hint`. Not yet checked with a real `decide()` call (`tools/try_decide.py`).
 
 **Feed polish (11-24)**
 - `MoomooFeed._set_ratio()`: no ratio change 09:30-09:35 ET once calibrated; held changes apply at 09:35 and show in `ratio_note` (and `decide()`'s notes).
@@ -193,7 +200,7 @@ Nothing else is open. The dollar cap, VIX source and P&L reporting were decided 
 
 ## 7. Live verification checklist (the operator runs these; record results here)
 - [x] `tools/discord_ping.py` prints "Discord OK" and the message appears in the channel. **Passed 11-24** (operator's PC). Do this first: every Discord item below depends on it.
-- [ ] `main.py` with Moomoo OpenD pre-market: SPY ticks flow, and after a plan with `spx_prev_close` loads, the log or the `decide()` notes show `ratio_source` = **prev closes**. (11-24: the subscription and a one-shot quote work on the operator's PC; the pre-market row shape forced the fix in §4. Still to see: push ticks arriving pre-market with a moving `pre_price`, and no ratio change at 09:30.)
+- [ ] `main.py` with Moomoo OpenD pre-market: SPY ticks flow, and after a plan with `spx_prev_close` loads, the log or the `decide()` notes show `ratio_source` = **prev closes**. (11-24: the subscription and a one-shot quote work on the operator's PC; the pre-market row shape forced the fix in §4. After the fix, the operator ran `main.py` pre-market on 11-24: ticks flow and the SPX estimate tracks SPREADEX. Still to see: no ratio change at 09:30.)
 - [ ] `/premarket <price>` end to end: analysis in chat, `analyses/<date>.md` written, plan installed, `main.py` logs "loaded today's plan", Discord summary posted.
 - [ ] `/intraday 7268 4.93` writes `state/yield.json`, and `main.py` logs "10Y yield updated".
 - [ ] `/intraday` with a GEX screenshot writes `state/gex.json`, shows the changes, and posts the SPX estimate warning when off by more than 2 points.

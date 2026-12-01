@@ -39,6 +39,7 @@ v2 splits the work in two:
 3. **Hard guardrails live in code, not prompts:** the HALT file, the daily loss limit, max open trades, the 15:00 entry cutoff, and `flat_by` ≤ 15:30.
 4. **Fail closed.**
    - A missing or expired input (yield, plan) blocks the triggers that depend on it, never the other way round.
+   - Since 12-01, plans carry **no yield conditions by default**: the 10Y is guidance that `decide()` scores (§11), so a missing yield never blocks a plan trigger. `yield_below` / `yield_above` stay in the schema for a gate the operator asks for.
    - `decide()` errors become SKIP.
    - Unparseable input files are ignored and retried.
 5. **Never go dark.** A risk block refuses the EXECUTE tap with a reason; it doesn't suppress the alert.
@@ -111,7 +112,7 @@ See `python tools/write_plan.py --schema`, and `--example` for a worked plan bui
 - **Trigger:** `id`, `side` (long | short), `condition`, `action {instrument, size_pct}`, `targets[] {level, scale_out_pct}` (summing to 100±1), `stop` (on the correct side of the entry zone), `one_shot`.
 - **Condition** (all optional, ANDed together):
   - price: `price_between [lo, hi]`, `price_above`, `price_below`
-  - yield levels, in percent: **`yield_below`**, **`yield_above`**, each validated to 0.5-15 with above < below
+  - yield levels, in percent: **`yield_below`**, **`yield_above`**, each validated to 0.5-15 with above < below. `/premarket` leaves them out unless the operator asks for a gate (12-01).
   - `yields_10y` (falling | rising; v1, needs a live yield stream, slated for removal)
   - time: `not_before`, `not_after`
   - `requires_not_filled[]`
@@ -182,7 +183,7 @@ Events: `TriggerFired`, `TargetHit`, `StopHit`, `Invalidated`, `FlatByReached`, 
   2. `engine.evaluate()`.
   3. Journal and handle each event.
 - **TriggerFired:** `decide()` gets `market_context.notes`:
-  - the manual yield, its age and whether it's fresh
+  - the manual yield, its age and whether it's fresh (a stale one is still shown, labelled STALE, as a rough hint)
   - the GEX summary and regime relative to the flip
   - the SPY ratio and where it came from
   - the plan notes
@@ -252,6 +253,7 @@ Pipeline: the analysis is shown in chat and saved to `analyses/<date>.md`, Claud
   - The "## Trading rules" section of `CLAUDE.md` (`TRADING_RULES_PATH`).
   - The last six completed 5-minute closes, labelled by bar start in ET (`TriggerEngine.recent_closes()`; the engine keeps 24 per timeframe, not persisted across restarts).
   - `prompts/decide.md` tells the model how to use each (don't chase into a level, want confirmation in the closes, prefer the latest intraday bias, don't skip on rules the code already enforces) and to name the level or close it relied on.
+  - **10Y scoring (12-01):** the model rates the yield `with` / `neutral` / `against` / `unknown` for the trade, from the write-up's yield levels (default <= 4.95% supportive, >= 5.15% bearish, 5.00% pivot), and moves its confidence accordingly. It leans SKIP/WAIT only when the yield is against the trade *and* price action or levels are weak; a missing or stale yield alone is never a reason to skip. The reasoning ends with `10Y: <read> (<value>)`. A missing yield shows as "no fresh reading", not `None` (`agent._format_yield`).
 - **Hand test:** `tools/try_decide.py` builds the same context (defaults: the Nov 23 example, `buy_dip` at 7205, synthetic closes) and calls the real `decide()`; `--print-prompt` shows the prompt without calling the model. The prompt is built by `agent.build_decide_prompt()`.
 
 ## 12. Risk (`risk.py`)

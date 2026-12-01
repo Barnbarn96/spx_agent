@@ -337,3 +337,11 @@ async def test_scheduler_skips_autogen_by_default(monkeypatch):
         assert "generate_plan" not in ids and "eod_summary" in ids
     finally:
         s.shutdown()
+
+
+async def test_decide_notes_keep_a_stale_yield_as_a_hint(orch, state_dir):
+    orch._load_plan(mk_plan([yield_trigger()]), "test")
+    inputs.write_yield(5.02, ts=at(10, 0))
+    await orch._reload_yield_if_changed()
+    notes = orch._decide_notes(Tick(ts=at(10, 45), price=7237.0))
+    assert "10Y 5.02%" in notes and "45 min ago" in notes and "STALE" in notes and "rough hint" in notes

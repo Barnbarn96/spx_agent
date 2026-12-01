@@ -246,6 +246,16 @@ async def replan(current_plan: Plan, current_tick: Tick, reason: str) -> Plan:
     )
 
 
+def _format_yield(value: object) -> str:
+    """The 10Y for decide(). It is guidance the model scores, never a gate,
+    so a missing reading is spelled out rather than shown as 'None'."""
+    if value is None:
+        return "no fresh reading (see additional context)"
+    if isinstance(value, (int, float)):
+        return f"{value:g}%"
+    return str(value)
+
+
 def build_decide_prompt(trigger: Trigger, plan: Plan, market_context: dict) -> str:
     """prompts/decide.md filled in for one fired trigger."""
     template = (PROMPTS_DIR / "decide.md").read_text(encoding="utf-8")
@@ -257,7 +267,7 @@ def build_decide_prompt(trigger: Trigger, plan: Plan, market_context: dict) -> s
         "SPX_SPOT": str(market_context.get("spx_spot", "n/a")),
         "TICK_TIME_ET": str(market_context.get("tick_time_et", "n/a")),
         "TICK_TIME_SGT": str(market_context.get("tick_time_sgt", "n/a")),
-        "YIELD_10Y": str(market_context.get("yield_10y", "n/a")),
+        "YIELD_10Y": _format_yield(market_context.get("yield_10y")),
         "YIELD_DIRECTION": str(market_context.get("yield_direction", "n/a")),
         "MARKET_CONTEXT": str(market_context.get("notes", "n/a")),
         "ANALYSIS": str(market_context.get("analysis", "(not provided)")),

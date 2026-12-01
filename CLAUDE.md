@@ -29,7 +29,7 @@ The two halves only share files under `state/`:
 - Size by VIX: up to 30% below 20, 15-20% at 20-30, ~10% above 30.
 - Take half at TP1 and move the stop to breakeven. No re-entry after two stops.
 - Don't chase into support/resistance; fade first touch of resistance; enter on confirmation.
-- 10Y yield: <= 4.95% supportive, >= 5.15% bearish, 5.00% psychological pivot.
+- 10Y yield: <= 4.95% supportive, >= 5.15% bearish, 5.00% psychological pivot. It's guidance, not a gate: plans don't lock triggers behind it; decide() scores it per alert.
 
 ## Hard rules for Claude
 - **Never invent levels.** Every price or yield in a plan JSON must appear in that day's analysis write-up; `tools/write_plan.py` rejects the plan otherwise. Fix the write-up or the JSON, never bypass the check.

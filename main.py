@@ -467,7 +467,10 @@ class Orchestrator:
         notes = []
         if self.manual_yield is not None:
             age_min = int(self.manual_yield.age(now).total_seconds() // 60)
-            state = "fresh" if self.manual_yield.is_fresh(now) else "EXPIRED, not used"
+            state = (
+                "fresh" if self.manual_yield.is_fresh(now)
+                else f"STALE, older than {config.YIELD_MAX_AGE_MIN:g} min - rough hint only"
+            )
             notes.append(f"10Y {self.manual_yield.value:g}% entered by hand {age_min} min ago ({state})")
         else:
             notes.append("10Y: no manual reading entered today")

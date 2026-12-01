@@ -35,7 +35,7 @@ Input: `$ARGUMENTS` - the current SPX price from TradingView `SPREADEX:SPX`, opt
    - `no_entries_before` on the plan (soft opening wait): "09:30" normally; "09:45"-"10:00" when the write-up says to wait (data day, big gap, expiration day, VIX > 30). Alerts still arrive inside the wait, but EXECUTE asks for an override reason, and the journal tags it early.
    - `not_after` "15:00", `flat_by` "15:30" (or earlier on a half day).
    - Size from the write-up within the VIX tiers in CLAUDE.md.
-   - Yield gates where the write-up uses them: `yield_below` / `yield_above` in percent.
+   - **No yield gates.** Leave `yield_below` / `yield_above` out of every trigger, even when the write-up ties an idea to the 10Y: the 10Y is guidance, not a lock. decide() reads the write-up and scores each alert against the yield. If an idea leans on the yield, say so in `notes` (e.g. "longs want 10Y <= 4.95%"). Use a gate only if the user asks for one that day.
    - Link mutually exclusive ideas with `requires_not_filled`.
    - `invalidation`: the level that kills the day's thesis.
    - `notes`: one or two sentences of thesis, plus anything the engine can't express (see CLAUDE.md) that the user must confirm by eye.

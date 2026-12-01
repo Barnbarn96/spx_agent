@@ -211,3 +211,23 @@ def test_try_decide_calls_decide(monkeypatch, capsys):
 def test_try_decide_unknown_trigger(capsys):
     assert try_decide.main(["--trigger", "nope"]) == 1
     assert "buy_dip" in capsys.readouterr().err
+
+
+# -- 10Y as guidance, not a gate -----------------------------------------------------------------
+
+
+def test_decide_prompt_scores_the_yield_as_guidance():
+    from test_v2_engine import plan, trig
+
+    p = plan(trig("buy_dip"))
+    fresh = agent.build_decide_prompt(p.triggers[0], p, {"yield_10y": 4.93})
+    assert "**10Y yield:** 4.93%" in fresh
+    assert "10Y yield (guidance, not a gate)" in fresh
+    assert "10Y: with|neutral|against|unknown" in fresh
+
+    missing = agent.build_decide_prompt(p.triggers[0], p, {"yield_10y": None})
+    assert "**10Y yield:** no fresh reading" in missing
+    assert "None" not in missing.split("## Today's pre-market")[0]
+
+    # tools/try_decide.py passes a label rather than a number
+    assert "**10Y yield:** not entered" in agent.build_decide_prompt(p.triggers[0], p, {"yield_10y": "not entered"})
