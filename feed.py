@@ -122,6 +122,49 @@ def _in_opening_window(now_et: datetime) -> bool:
     return (now_et.hour, now_et.minute) >= (9, 30) and (now_et.hour, now_et.minute) < (9, 35)
 
 
+def _in_parity_window(now_et: datetime) -> bool:
+    """09:35-15:59 ET on weekdays: 0DTE options are quoting and the opening
+    prints have settled."""
+    now_et = now_et.astimezone(ET)
+    if now_et.weekday() >= 5:
+        return False
+    return (now_et.hour, now_et.minute) >= (9, 35) and now_et.hour < 16
+
+
+def parity_spx(
+    quotes,
+    min_strikes: int = config.PARITY_MIN_STRIKES,
+    max_spread: float = config.PARITY_MAX_SPREAD_PTS,
+) -> tuple[float, int] | None:
+    """SPX implied by 0DTE put-call parity: call mid - put mid + strike, the
+    median over strikes. quotes: (strike, "CALL"|"PUT", bid, ask) tuples.
+    A side with a non-positive bid/ask or a spread wider than max_spread is
+    unusable, and so is its strike. Returns (spx, strikes used), or None
+    with fewer than min_strikes usable strikes. Rates/dividends over hours
+    are worth well under a point, so the forward is taken as spot."""
+    sides: dict[float, dict[str, float]] = {}
+    bad: set[float] = set()
+    for strike, typ, bid, ask in quotes:
+        strike = float(strike)
+        try:
+            bid, ask = float(bid), float(ask)
+        except (TypeError, ValueError):
+            bad.add(strike)
+            continue
+        if not (bid > 0 and ask >= bid and ask - bid <= max_spread):
+            bad.add(strike)
+            continue
+        sides.setdefault(strike, {})[str(typ).upper()] = (bid + ask) / 2
+    implied = sorted(
+        s["CALL"] - s["PUT"] + k for k, s in sides.items() if k not in bad and "CALL" in s and "PUT" in s
+    )
+    if len(implied) < max(min_strikes, 1):
+        return None
+    mid = len(implied) // 2
+    median = implied[mid] if len(implied) % 2 else (implied[mid - 1] + implied[mid]) / 2
+    return median, len(implied)
+
+
 _EXTENDED_FIELDS = ("pre_price", "after_price", "overnight_price")
 
 
@@ -181,6 +224,10 @@ class MoomooFeed(TickSource):
         self._clock = lambda: datetime.now(ET)
         # v2: (ex-dividend date, dollars) for SPY ex-dividend days
         self.spy_dividend: tuple[date_type, float] | None = None
+        # v2: ET date of the last accepted 0DTE parity calibration; while it
+        # is today, close-to-close calibrations only record their inputs.
+        self._parity_day: date_type | None = None
+        self._chain: tuple[date_type, list[tuple[str, str, float]]] | None = None
         if config.SPY_DIVIDEND_DATE and config.SPY_DIVIDEND_USD:
             self.set_spy_dividend(date_type.fromisoformat(config.SPY_DIVIDEND_DATE), config.SPY_DIVIDEND_USD)
 
@@ -266,7 +313,114 @@ class MoomooFeed(TickSource):
         self._pending_spx_reference = None
         self._apply_prev_close_ratio()
 
+    def _parity_active(self) -> bool:
+        return self._parity_day is not None and self._parity_day == self._now().astimezone(ET).date()
+
+    def calibrate_from_parity(self, spx: float, spy: float, strikes: int) -> str | None:
+        """Set the ratio from a 0DTE parity reading (spx) and the SPY mid
+        taken at the same moment. Returns None if accepted (or confirmed
+        inside the dead band), else the reason it was rejected."""
+        if not (spx > 0 and spy > 0):
+            return "rejected: non-positive price"
+        new_ratio = spx / spy
+        shift = spy * (new_ratio - self.ratio)
+        if abs(shift) > config.PARITY_MAX_JUMP_PTS:
+            return (
+                f"rejected: 0DTE parity SPX {spx:.2f} would move the estimate {shift:+.2f} pts "
+                f"(limit {config.PARITY_MAX_JUMP_PTS:g})"
+            )
+        self._parity_day = self._now().astimezone(ET).date()
+        if abs(shift) < config.PARITY_DEADBAND_PTS and self._calibrated:
+            return None
+        self._set_ratio(new_ratio, f"0DTE parity: SPX {spx:.2f} / SPY {spy:.3f} ({strikes} strikes)")
+        return None
+
+    def parity_once(self, api, now: datetime) -> tuple[float, float, int] | None:
+        """One parity reading through a moomoo quote context (or a fake with
+        get_option_chain / get_market_snapshot). Returns (spx, spy mid,
+        strikes) or None. Blocking: run it in an executor."""
+        day = now.astimezone(ET).date()
+        if self._chain is None or self._chain[0] != day:
+            ret, chain = api.get_option_chain(
+                config.MOOMOO_SPX_OPTION_OWNER, start=day.isoformat(), end=day.isoformat()
+            )
+            if ret != 0 or chain is None or len(chain) == 0:
+                return None
+            if "option_settlement_mode" in chain.columns:
+                chain = chain[chain["option_settlement_mode"] == "PM"]  # SPXW, not the AM monthly
+            self._chain = (
+                day,
+                [(str(r.code), str(r.option_type), float(r.strike_price)) for r in chain.itertuples()],
+            )
+        spy_now = self._last_spy_price
+        estimate = spy_now * self.ratio if spy_now else None
+        if estimate is None:
+            return None
+        width = config.PARITY_STRIKE_WINDOW_PTS
+        near = [c for c in self._chain[1] if abs(c[2] - estimate) <= width]
+        if not near:
+            return None
+
+        def spy_mid() -> float | None:
+            ret, snap = api.get_market_snapshot([self.spy_code])
+            if ret != 0 or len(snap) == 0:
+                return None
+            r = snap.iloc[0]
+            bid, ask = float(r["bid_price"] or 0), float(r["ask_price"] or 0)
+            return (bid + ask) / 2 if bid > 0 and ask >= bid else float(r["last_price"] or 0) or None
+
+        before = spy_mid()
+        ret, snap = api.get_market_snapshot([c[0] for c in near])
+        after = spy_mid()
+        if ret != 0 or before is None or after is None:
+            return None
+        info = {c[0]: c for c in near}
+        quotes = [
+            (info[r.code][2], info[r.code][1], r.bid_price, r.ask_price)
+            for r in snap.itertuples()
+            if r.code in info
+        ]
+        result = parity_spx(quotes)
+        if result is None:
+            return None
+        return result[0], (before + after) / 2, result[1]
+
+    async def _parity_loop(self) -> None:
+        """Every PARITY_INTERVAL_S inside the parity window, take a parity
+        reading on its own quote context and recalibrate. Never raises."""
+        from moomoo import OpenQuoteContext
+
+        loop = asyncio.get_event_loop()
+        ctx = None
+        try:
+            while True:
+                await asyncio.sleep(config.PARITY_INTERVAL_S)
+                now = self._clock()
+                if not _in_parity_window(now) or not self._last_spy_price:
+                    continue
+                try:
+                    if ctx is None:
+                        ctx = await loop.run_in_executor(None, lambda: OpenQuoteContext(host=self.host, port=self.port))
+                    reading = await loop.run_in_executor(None, self.parity_once, ctx, now)
+                except Exception as e:  # noqa: BLE001 - the tick feed must keep running
+                    print(f"[feed] 0DTE parity reading failed: {e}")
+                    if ctx is not None:  # reconnect on the next round
+                        ctx.close()
+                        ctx = None
+                    continue
+                if reading is None:
+                    print("[feed] 0DTE parity: no usable quotes; ratio unchanged")
+                    continue
+                reason = self.calibrate_from_parity(*reading)
+                if reason:
+                    print(f"[feed] 0DTE parity {reason}")
+        finally:
+            if ctx is not None:
+                ctx.close()
+
     def _apply_prev_close_ratio(self) -> None:
+        if self._parity_active():
+            return  # today's ratio comes from 0DTE parity; keep the inputs for tomorrow
         if self._spx_prev_close and self._spy_prev_close:
             spy_prev, note = self._spy_prev_close, ""
             if self.spy_dividend is not None and self.spy_dividend[0] == self._now().astimezone(ET).date():
@@ -332,55 +486,63 @@ class MoomooFeed(TickSource):
         backoff = config.FEED_RECONNECT_MIN_S
         outer = self
 
-        while True:
-            tick_queue: asyncio.Queue[Tick] = asyncio.Queue()
+        parity_task: asyncio.Task | None = None
+        try:
+            while True:
+                tick_queue: asyncio.Queue[Tick] = asyncio.Queue()
 
-            class _Handler(StockQuoteHandlerBase):
-                def on_recv_rsp(self, rsp_pb):
-                    ret_code, content = super().on_recv_rsp(rsp_pb)
-                    if ret_code != RET_OK:
-                        return ret_code, content
-                    for _, row in content.iterrows():
-                        tick = outer._to_tick(row)
-                        if tick is not None:
-                            loop.call_soon_threadsafe(tick_queue.put_nowait, tick)
-                    return RET_OK, content
+                class _Handler(StockQuoteHandlerBase):
+                    def on_recv_rsp(self, rsp_pb):
+                        ret_code, content = super().on_recv_rsp(rsp_pb)
+                        if ret_code != RET_OK:
+                            return ret_code, content
+                        for _, row in content.iterrows():
+                            tick = outer._to_tick(row)
+                            if tick is not None:
+                                loop.call_soon_threadsafe(tick_queue.put_nowait, tick)
+                        return RET_OK, content
 
-            ctx = None
-            try:
-                ctx = OpenQuoteContext(host=self.host, port=self.port)
-                ctx.set_handler(_Handler())
-                # extended_time/session=ALL: without these, subscribe only
-                # delivers regular-hours (9:30-16:00 ET) prints — confirmed
-                # live this silently produces nothing new pre-market (just
-                # the prior day's close, repeated), which is no good for a
-                # feed meant to be flowing before the 08:00 plan generation.
-                ret, err = ctx.subscribe(
-                    [self.spy_code], [SubType.QUOTE], extended_time=True, session=Session.ALL
-                )
-                if ret != RET_OK:
-                    raise RuntimeError(f"moomoo subscribe failed: {err}")
+                ctx = None
+                try:
+                    ctx = OpenQuoteContext(host=self.host, port=self.port)
+                    ctx.set_handler(_Handler())
+                    # extended_time/session=ALL: without these, subscribe only
+                    # delivers regular-hours (9:30-16:00 ET) prints — confirmed
+                    # live this silently produces nothing new pre-market (just
+                    # the prior day's close, repeated), which is no good for a
+                    # feed meant to be flowing before the 08:00 plan generation.
+                    ret, err = ctx.subscribe(
+                        [self.spy_code], [SubType.QUOTE], extended_time=True, session=Session.ALL
+                    )
+                    if ret != RET_OK:
+                        raise RuntimeError(f"moomoo subscribe failed: {err}")
+                    if config.PARITY_CALIBRATION and parity_task is None:
+                        parity_task = asyncio.ensure_future(self._parity_loop())
 
-                backoff = config.FEED_RECONNECT_MIN_S
-                while True:
-                    # moomoo-api doesn't surface an explicit disconnect
-                    # callback we've confirmed, so a stalled queue (rather
-                    # than only a raised exception) is also treated as a
-                    # reason to reconnect.
-                    try:
-                        tick = await asyncio.wait_for(
-                            tick_queue.get(), timeout=config.FEED_STALE_S * 2
-                        )
-                    except asyncio.TimeoutError as e:
-                        raise RuntimeError("no ticks from moomoo — reconnecting") from e
-                    yield tick
-            except Exception:
-                await asyncio.sleep(backoff)
-                backoff = min(backoff * 2, config.FEED_RECONNECT_MAX_S)
-                continue
-            finally:
-                if ctx is not None:
-                    ctx.close()
+                    backoff = config.FEED_RECONNECT_MIN_S
+                    while True:
+                        # moomoo-api doesn't surface an explicit disconnect
+                        # callback we've confirmed, so a stalled queue (rather
+                        # than only a raised exception) is also treated as a
+                        # reason to reconnect.
+                        try:
+                            tick = await asyncio.wait_for(
+                                tick_queue.get(), timeout=config.FEED_STALE_S * 2
+                            )
+                        except asyncio.TimeoutError as e:
+                            raise RuntimeError("no ticks from moomoo — reconnecting") from e
+                        yield tick
+                except Exception:
+                    await asyncio.sleep(backoff)
+                    backoff = min(backoff * 2, config.FEED_RECONNECT_MAX_S)
+                    continue
+                finally:
+                    if ctx is not None:
+                        ctx.close()
+        finally:
+            # the generator is closed (shutdown): stop the parity poller too
+            if parity_task is not None:
+                parity_task.cancel()
 
 
 class ReplayTickSource(TickSource):

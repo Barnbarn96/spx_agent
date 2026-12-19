@@ -197,6 +197,7 @@ Events: `TriggerFired`, `TargetHit`, `StopHit`, `Invalidated`, `FlatByReached`, 
 
 - **`MoomooFeed`** (the default, `FEED_SOURCE=moomoo`). Moomoo's OpenAPI can't subscribe to US indices, so it subscribes to `US.SPY` with extended hours and computes **SPX ≈ SPY × ratio**.
 - **Calibration priority:**
+  0. **0DTE parity (v2, 12-08), in session:** every `PARITY_INTERVAL_S` (120 s) from 09:35 to 16:00 ET on weekdays, `_parity_loop` (its own quote context) reads the day's PM-settled SPXW chain (`MOOMOO_SPX_OPTION_OWNER`, fetched once a day) and the call/put quotes within `PARITY_STRIKE_WINDOW_PTS` (15) of the estimate. `parity_spx()` = median of call mid − put mid + strike over strikes whose both sides have a positive bid and a spread ≤ `PARITY_MAX_SPREAD_PTS` (3); at least `PARITY_MIN_STRIKES` (3). Ratio = that SPX ÷ the SPY mid (average of snapshots before and after the option snapshot). A reading that would move the estimate more than `PARITY_MAX_JUMP_PTS` (15) is rejected (logged); one under `PARITY_DEADBAND_PTS` (1) confirms without changing the ratio. Once a reading is accepted, prev-close calibrations (new SPY previous close, replans) only record their inputs **for the rest of that ET day**. Off with `PARITY_CALIBRATION=0`. Why: on 12-07 the close-to-close ratio read 4-6 points high all session.
   1. **`calibrate_from_prev_close(plan.spx_prev_close)`:** ratio = SPX previous close ÷ SPY `prev_close_price` from the quote rows. Two official 4 PM prints. Replans with the same previous close don't change it.
   2. Fallback when the plan has no `spx_prev_close`: v1's `calibrate(spx_reference)`, which uses the latest SPY print. It's less accurate, and it's ignored once (1) is set.
 
@@ -319,7 +320,7 @@ Before the plan's `no_entries_before`, EXECUTE is labelled "Early entry — over
 | Model | `DECIDE_MODEL`, `PLAN_MODEL`, `DECIDE_EFFORT`, `PLAN_EFFORT` |
 | v2 inputs | `YIELD_MAX_AGE_MIN` (20), `GEX_MAX_AGE_MIN` (90), `SPX_ESTIMATE_DRIFT_WARN_PTS` (2), `INPUT_POLL_S` (5), `PLAN_AUTOGEN` (false) |
 | v2 alerts and risk | `MAX_STOPS_PER_DAY` (2), `ALERT_TTL_MIN` (10), `ALERT_MAX_DISTANCE_PTS` (10), `ALERT_REMIND_MIN` (5), `DISCORD_MENTION_USER_ID` |
-| v2 feed and decide | `SPY_DIVIDEND_DATE`, `SPY_DIVIDEND_USD`, `ANALYSES_DIR` (analyses), `TRADING_RULES_PATH` (CLAUDE.md) |
+| v2 feed and decide | `SPY_DIVIDEND_DATE`, `SPY_DIVIDEND_USD`, `PARITY_CALIBRATION` (on), `MOOMOO_SPX_OPTION_OWNER` (`US..SPX`), `PARITY_INTERVAL_S` (120), `PARITY_STRIKE_WINDOW_PTS` (15), `PARITY_MIN_STRIKES` (3), `PARITY_MAX_SPREAD_PTS` (3), `PARITY_MAX_JUMP_PTS` (15), `PARITY_DEADBAND_PTS` (1), `ANALYSES_DIR` (analyses), `TRADING_RULES_PATH` (CLAUDE.md) |
 | v1, slated for removal | `POLYGON_*`, `FINNHUB_*`, `YIELD_WINDOW_MIN`, `YIELD_EPSILON` |
 
 ## 16. Testing

@@ -6,10 +6,10 @@
 
 | | |
 |---|---|
-| Last updated | 2026-11-24 |
+| Last updated | 2026-12-08 |
 | Branch | `release-v2` (from `release-v1` @ `f867349`) |
 | Commits so far | `fd68343` milestone 1 → `6d2d208` engine fixes → `16f1219` trigger types → two stops ends the day |
-| Tests | **233 passing**: `.venv/Scripts/python.exe -m pytest -q` |
+| Tests | **252 passing** (12-08): `.venv/Scripts/python.exe -m pytest -q` |
 | Live verification of v2 | **None yet.** Everything is unit-tested and replay-tested only. |
 
 **When you finish a task:**
@@ -92,6 +92,12 @@ Nothing else is open. The dollar cap, VIX source and P&L reporting were decided 
 ---
 
 ## 4. Done
+
+**SPX calibration from 0DTE option parity (12-08)**
+- Found live 12-07: the close-to-close ratio (SPX 7,297.07 / SPY 728.08) read SPX 4-6 points high all session versus TradingView and versus SPX implied by 0DTE parity. Worked around that day with a replan setting `spx_prev_close` to a fitted 7,293.2 (`analyses/2026-12-07.md` §9).
+- `feed.py`: `parity_spx()`, `_in_parity_window()`, `MoomooFeed.calibrate_from_parity()`, `parity_once()`, `_parity_loop()` (started from `stream()` after subscribing, cancelled when the stream closes). `_apply_prev_close_ratio()` defers to a same-day parity calibration. Settings in `config.py` (SPEC §8, §15).
+- Tests: `tests/test_v2_feed_parity.py` (10). Mutation check: dropping the same-day guard fails 1.
+- Checked live 12-08 09:16 ET (pre-market, read-only): `parity_once` returned SPX 7,243.25 from 6 strikes, SPY mid 723.19. **Not yet seen running inside `main.py` during RTH**: on the first session, check the log for `[feed] 0DTE parity` lines and that `decide()` notes show "0DTE parity" as the ratio source.
 
 **10Y as guidance (12-01)**
 - `.claude/commands/premarket.md`: no yield gates on triggers; mention yield dependence in `notes`.

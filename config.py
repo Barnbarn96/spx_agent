@@ -117,6 +117,20 @@ MOOMOO_SPY_SPX_RATIO = float(os.environ.get("MOOMOO_SPY_SPX_RATIO", "10.06"))
 # Ignored on any other day. `main.py --spy-dividend 1.85` sets it for today.
 SPY_DIVIDEND_DATE = os.environ.get("SPY_DIVIDEND_DATE", "").strip()
 SPY_DIVIDEND_USD = float(os.environ.get("SPY_DIVIDEND_USD", "0") or 0)
+# v2: in-session recalibration from 0DTE SPX options (call - put + strike =
+# SPX). Every PARITY_INTERVAL_S from 09:35 to 16:00 ET the ratio is set to
+# (median implied SPX over strikes near the estimate) / SPY mid. Overrides
+# the close-to-close ratio for the rest of the day. Readings that move the
+# estimate by more than PARITY_MAX_JUMP_PTS are rejected as bad data; moves
+# under PARITY_DEADBAND_PTS are ignored so the estimate doesn't jitter.
+PARITY_CALIBRATION = os.environ.get("PARITY_CALIBRATION", "1").strip().lower() not in ("0", "false", "no", "off")
+MOOMOO_SPX_OPTION_OWNER = os.environ.get("MOOMOO_SPX_OPTION_OWNER", "US..SPX")
+PARITY_INTERVAL_S = float(os.environ.get("PARITY_INTERVAL_S", "120"))
+PARITY_STRIKE_WINDOW_PTS = float(os.environ.get("PARITY_STRIKE_WINDOW_PTS", "15"))
+PARITY_MIN_STRIKES = int(os.environ.get("PARITY_MIN_STRIKES", "3"))
+PARITY_MAX_SPREAD_PTS = float(os.environ.get("PARITY_MAX_SPREAD_PTS", "3"))
+PARITY_MAX_JUMP_PTS = float(os.environ.get("PARITY_MAX_JUMP_PTS", "15"))
+PARITY_DEADBAND_PTS = float(os.environ.get("PARITY_DEADBAND_PTS", "1"))
 
 FEED_RECONNECT_MIN_S = 1
 FEED_RECONNECT_MAX_S = 60
